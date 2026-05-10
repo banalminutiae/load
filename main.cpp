@@ -13,6 +13,11 @@ WNDCLASS wc;
 ID3D11Device* device;
 ID3D11DeviceContext* devicecontext;
 
+ID3D11VertexShader *vertex_shader = nullptr;
+ID3D11PixelShader *pixel_shader = nullptr;
+
+void compile_shaders();
+
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w_param, LPARAM l_param) {
 	switch (message) {
 	case WM_KEYDOWN:
@@ -38,6 +43,34 @@ BOOL init_app(HINSTANCE instance) {
 	wc.lpszClassName = "WindowClass";
 
 	return RegisterClass(&wc);	
+}
+
+void compile_shaders() {
+	UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_DEBUG;
+	
+	ID3DBlob *vs_blob = nullptr, *ps_blob = nullptr, *err_blob = nullptr;
+
+	devicecontext->VSSetShader(nullptr, nullptr, 0);
+	devicecontext->PSSetShader(nullptr, nullptr, 0);
+
+	HRESULT vs_hr = D3DCompileFromFile(L"shaders.hlsl", nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "vs_main", "vs_5_0", flags, 0, &vs_blob, &err_blob);
+	HRESULT ps_hr = D3DCompileFromFile(L"shaders.hlsl", nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE, "ps_main", "ps_5_0", flags, 0, &ps_blob, &err_blob);
+
+	if (FAILED(vs_hr)) {
+		if (err_blob) OutputDebugStringA((char*)err_blob->GetBufferPointer());
+		if (vs_blob) vs_blob->Release();
+	}
+	
+	if (FAILED(ps_hr)) {
+		if (err_blob) OutputDebugStringA((char*)err_blob->GetBufferPointer());
+		if (ps_blob) ps_blob->Release();
+	}
+
+	device->CreateVertexShader(vs_blob->GetBufferPointer(), vs_blob->GetBufferSize(), nullptr, &vertex_shader);
+	device->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &pixel_shader);
+
+	devicecontext->VSSetShader(vertex_shader, nullptr, 0);
+	devicecontext->PSSetShader(pixel_shader, nullptr, 0);
 }
 
 int CALLBACK WinMain(HINSTANCE instance, HINSTANCE prev_instance, LPSTR cmd_line, int show_code) {
@@ -78,6 +111,12 @@ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE prev_instance, LPSTR cmd_line
 	swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&framebuffer);
 
 	device->CreateRenderTargetView(framebuffer, nullptr, &render_target_view);
+	
+	//////////////////////////////////////////////////////////////////////////
+
+	compile_shaders();
+
+	//////////////////////////////////////////////////////////////////////////
 
 	D3D11_RASTERIZER_DESC rasterizerdesc = { D3D11_FILL_SOLID, D3D11_CULL_NONE }; 
 
@@ -89,38 +128,6 @@ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE prev_instance, LPSTR cmd_line
 	
 	D3D11_TEXTURE2D_DESC fb_desc;
 	framebuffer->GetDesc(&fb_desc);
-
-	enum Shape { CIRCLE = 0, TRIANGLE = 1, BOX = 2, UNION = 3, SUBTRACTION = 4, INTERSECTION = 5, XOR = 6 };
-
-	struct CB_Constants {
-		float aspect;
-		float interior[3];
-		float exterior[3];
-		Shape shape;
-	};
-
-	float interior_color[3] = {0.65,0.85,1.0};
-	float exterior_color[3] = {0.9, 0.6, 0.3};
-
-	CB_Constants constants;
-	constants.aspect = (float)fb_desc.Width / (float)fb_desc.Height;
-	memcpy(constants.interior, interior_color, sizeof(interior_color));
-	memcpy(constants.exterior, exterior_color, sizeof(exterior_color));
-	constants.shape = CIRCLE;
-
-	D3D11_BUFFER_DESC const_buf_desc= {0};
-	const_buf_desc.ByteWidth = (sizeof(constants) + 15) & ~15u; // constant buffer size must be multiple of 16
-    const_buf_desc.Usage     = D3D11_USAGE_DYNAMIC; 
-    const_buf_desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-	const_buf_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-
-	ID3D11Buffer* const_buf = nullptr;
-
-	HRESULT cb_hr = device->CreateBuffer(&const_buf_desc, nullptr, &const_buf);
-
-	if (FAILED(cb_hr)) {
-		return 0;
-	}
 
 	MSG message;
 	for (;;) {
@@ -136,9 +143,6 @@ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE prev_instance, LPSTR cmd_line
 		DispatchMessage(&message);
 
 		D3D11_MAPPED_SUBRESOURCE mapped;
-		devicecontext->Map(const_buf, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
-		memcpy(mapped.pData, &constants, sizeof(constants));
-		devicecontext->Unmap(const_buf, 0);
 
 		D3D11_TEXTURE2D_DESC fb_desc;
 		framebuffer->GetDesc(&fb_desc);
@@ -147,6 +151,9 @@ int CALLBACK WinMain(HINSTANCE instance, HINSTANCE prev_instance, LPSTR cmd_line
 		devicecontext->RSSetViewports(1, &viewport);
 		devicecontext->RSSetState(rasterizerstate);
 		devicecontext->OMSetRenderTargets(1, &render_target_view, nullptr);
+
+		devicecontext->VSSetShader(vertex_shader, nullptr, 0);
+		devicecontext->PSSetShader(pixel_shader, nullptr, 0);
 
 		devicecontext->Draw(3, 0);
 
